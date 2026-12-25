@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>CastDock</string>
+    <key>CFBundleDisplayName</key>
+    <string>CastDock</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.castdock.app</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>CastDock advertises AirPlay receivers and receives screen and audio streams from iPhones on the local network.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_airplay._tcp</string>
+        <string>_raop._tcp</string>
+    </array>
+    <key>NSCameraUsageDescription</key>
+    <string>CastDock uses Apple's CoreMediaIO screen-capture pipeline to mirror USB-connected iPhones on this Mac.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>CastDock advertises as a Bluetooth HID mouse and keyboard so an iPhone with AssistiveTouch can be pointed at, clicked, scrolled and typed into from this Mac.</string>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>© 2026 CastDock contributors · GPLv3</string>
+</dict>
+</plist>
