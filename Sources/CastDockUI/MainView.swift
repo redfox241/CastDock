@@ -161,7 +161,7 @@ public struct MainView: View {
                 showingPairingGuide = true
             }
         case .settings:
-            SettingsPage {
+            SettingsPage(coordinator: coordinator) {
                 showingLicenses = true
             }
         }

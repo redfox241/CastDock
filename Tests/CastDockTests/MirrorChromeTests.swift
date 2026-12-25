@@ -123,6 +123,13 @@ struct MirrorChromeTests {
         #expect(controller.overlayView.badgeText == "USB CAPTURE")
         #expect(controller.overlayView.waitingView.titleText.contains("Alice's iPhone"))
         #expect(controller.overlayView.waitingView.hintText.contains("信任"))
+
+        // Capture failures surface in the waiting overlay itself, and a later
+        // success/retry restores the default hint.
+        controller.updateWaitingHint("未收到 USB 画面：请解锁 iPhone")
+        #expect(controller.overlayView.waitingView.hintText == "未收到 USB 画面：请解锁 iPhone")
+        controller.updateWaitingHint(nil)
+        #expect(controller.overlayView.waitingView.hintText.contains("信任"))
     }
 
     @Test func acceptedPointerDownAddsRippleAndRejectedDoesNot() throws {
@@ -228,5 +235,13 @@ struct MirrorChromeTests {
             eventPoint: .zero,
             lastClick: nil
         ))
+    }
+
+    @Test func mirrorWindowFloatsAboveAllWindowsAndFullScreenSpaces() {
+        let controller = MirrorVideoWindowController(title: "Slot 1")
+        defer { controller.close() }
+        #expect(controller.window.level == .floating)
+        #expect(controller.window.collectionBehavior.contains(.canJoinAllSpaces))
+        #expect(controller.window.collectionBehavior.contains(.fullScreenAuxiliary))
     }
 }

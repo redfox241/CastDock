@@ -115,18 +115,22 @@ public struct AVFoundationUSBCaptureFactory: USBCaptureSessionCreating {
 
 public enum USBCaptureError: Error, LocalizedError, Equatable, Sendable {
     case deviceNotFound
+    case cameraPermissionDenied
     case cannotAddInput
     case cannotAddVideoOutput
     case cannotAddAudioOutput
     case invalidAudioFormat
+    case noVideoFrames
 
     public var errorDescription: String? {
         switch self {
-        case .deviceNotFound: "未找到 USB 镜像设备"
+        case .deviceNotFound: "未找到 USB 镜像设备（请用数据线连接并解锁 iPhone；若手机询问“要信任此电脑吗？”，请点“信任”）"
+        case .cameraPermissionDenied: "未获得相机权限：请到 系统设置 → 隐私与安全性 → 相机 中允许 CastDock 访问"
         case .cannotAddInput: "无法添加 USB 视频输入"
         case .cannotAddVideoOutput: "无法添加 USB 视频输出"
         case .cannotAddAudioOutput: "无法添加 USB 音频输出"
         case .invalidAudioFormat: "USB 设备不支持可用的 PCM 音频格式"
+        case .noVideoFrames: "未收到 USB 画面：请解锁 iPhone 并保持屏幕点亮，确认已点“信任”，稍后会自动重试"
         }
     }
 }
@@ -140,15 +144,43 @@ public final class AVFoundationUSBCaptureController: NSObject, USBCaptureSession
     private let lock = NSLock()
     private var _events = USBCaptureEvents()
     private var _isCapturing = false
+    private var _hasReceivedVideoFrame = false
     private var errorReportedForAudio = false
     private let sessionBox = AVFoundationCaptureSessionBox()
+    // Keep strong references to the data outputs (the delegate is not
+    // retained by AVFoundation) and reuse them across in-place retries.
+    private let videoOutput = AVCaptureVideoDataOutput()
+    private let audioOutput = AVCaptureAudioDataOutput()
     private let sessionQueue = DispatchQueue(label: "com.castdock.usb.capture.session", qos: .userInitiated)
     private let videoQueue = DispatchQueue(label: "com.castdock.usb.capture.video", qos: .userInteractive)
     private let audioQueue = DispatchQueue(label: "com.castdock.usb.capture.audio", qos: .userInteractive)
     private var configured = false
+    /// Incremented on every start/stop; stale permission callbacks and queued
+    /// session work compare against it so a stopped request never starts.
+    private var startToken = 0
+    private var runtimeErrorObserver: NSObjectProtocol?
 
     public init(identity: DeviceIdentity) {
         self.identity = identity
+        super.init()
+        runtimeErrorObserver = NotificationCenter.default.addObserver(
+            forName: AVCaptureSession.runtimeErrorNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] notification in
+            guard let self,
+                  let session = notification.object as? AVCaptureSession,
+                  session === self.sessionBox.session
+            else { return }
+            let error = notification.userInfo?[AVCaptureSessionErrorKey] as? NSError
+            self.handleRuntimeError(error)
+        }
+    }
+
+    deinit {
+        if let runtimeErrorObserver {
+            NotificationCenter.default.removeObserver(runtimeErrorObserver)
+        }
     }
 
     public var events: USBCaptureEvents {
@@ -174,32 +206,36 @@ public final class AVFoundationUSBCaptureController: NSObject, USBCaptureSession
         guard let device = findDevice() else {
             throw USBCaptureError.deviceNotFound
         }
-        if !configured {
-            try configure(device: device)
-            configured = true
+
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            break
+        case .notDetermined:
+            break
+        case .denied, .restricted:
+            throw USBCaptureError.cameraPermissionDenied
+        @unknown default:
+            throw USBCaptureError.cameraPermissionDenied
         }
+
         lock.lock()
-        _isCapturing = true
-        errorReportedForAudio = false
+        startToken += 1
+        let token = startToken
         lock.unlock()
-        let sessionBox = self.sessionBox
-        sessionQueue.async {
-            if !sessionBox.session.isRunning {
-                sessionBox.session.startRunning()
-            }
-        }
-        events.onCaptureStateChanged?(true)
+        requestAuthorizationAndStart(device: device, token: token)
     }
 
     public func stop() {
         lock.lock()
+        startToken += 1
         let wasCapturing = _isCapturing
         _isCapturing = false
         lock.unlock()
         let sessionBox = self.sessionBox
         sessionQueue.async {
-            if sessionBox.session.isRunning {
-                sessionBox.session.stopRunning()
+            let session = sessionBox.session
+            if session.isRunning {
+                session.stopRunning()
             }
         }
         if wasCapturing {
@@ -207,13 +243,145 @@ public final class AVFoundationUSBCaptureController: NSObject, USBCaptureSession
         }
     }
 
+    // MARK: - Authorization & start
+
+    private func isCurrentToken(_ token: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return token == startToken
+    }
+
+    private func isCapturingAndCurrent(_ token: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return token == startToken && _isCapturing
+    }
+
+    private func requestAuthorizationAndStart(device: AVCaptureDevice, token: Int) {
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
+            // `.notDetermined`: mirror MirDock — request the Camera permission
+            // once, then start directly; muxed screen audio doesn't need a
+            // separate microphone prompt (and no NSMicrophoneUsageDescription
+            // was required in the reference implementation).
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                guard let self, self.isCurrentToken(token) else { return }
+                guard granted else {
+                    self.failStart(USBCaptureError.cameraPermissionDenied, token: token)
+                    return
+                }
+                self.beginCapturing(device: device, token: token)
+            }
+            return
+        }
+        beginCapturing(device: device, token: token)
+    }
+
+    private func beginCapturing(device: AVCaptureDevice, token: Int) {
+        lock.lock()
+        guard token == startToken else {
+            lock.unlock()
+            return
+        }
+        _isCapturing = true
+        _hasReceivedVideoFrame = false
+        errorReportedForAudio = false
+        lock.unlock()
+
+        let sessionBox = self.sessionBox
+        sessionQueue.async { [weak self] in
+            guard let self, self.isCapturingAndCurrent(token) else { return }
+            do {
+                if !self.configured {
+                    try self.configure(device: device)
+                    self.configured = true
+                }
+                guard self.isCapturingAndCurrent(token) else { return }
+                if !sessionBox.session.isRunning {
+                    sessionBox.session.startRunning()
+                }
+                guard self.isCapturingAndCurrent(token) else {
+                    if sessionBox.session.isRunning {
+                        sessionBox.session.stopRunning()
+                    }
+                    return
+                }
+                NSLog("[CastDock] USB capture started: %@", device.localizedName)
+                self.events.onCaptureStateChanged?(true)
+                // startRunning() does not throw when CoreMediaIO rejects the
+                // stream graph (for example "valeria connection not seen"
+                // while the iPhone is locked). Watch for a first frame and
+                // fail the session so the coordinator can retry.
+                self.sessionQueue.asyncAfter(deadline: .now() + 5.0) { [weak self] in
+                    self?.checkFirstFrameWatchdog(token: token)
+                }
+            } catch {
+                self.configured = false
+                self.failStart(error, token: token)
+            }
+        }
+    }
+
+    private func checkFirstFrameWatchdog(token: Int) {
+        lock.lock()
+        let failed = token == startToken && _isCapturing && !_hasReceivedVideoFrame
+        lock.unlock()
+        guard failed else { return }
+        NSLog("[CastDock] USB capture produced no video frames within 5s")
+        failStart(USBCaptureError.noVideoFrames, token: token)
+    }
+
+    private func handleRuntimeError(_ error: NSError?) {
+        NSLog(
+            "[CastDock] USB capture runtime error: %@",
+            error?.localizedDescription ?? "unknown"
+        )
+        lock.lock()
+        let token = startToken
+        let active = _isCapturing
+        lock.unlock()
+        guard active else { return }
+        failStart(USBCaptureError.noVideoFrames, token: token)
+    }
+
+    private func failStart(_ error: Error, token: Int) {
+        lock.lock()
+        guard token == startToken else {
+            lock.unlock()
+            return
+        }
+        _isCapturing = false
+        lock.unlock()
+        let sessionBox = self.sessionBox
+        sessionQueue.async { [weak self] in
+            let oldSession = sessionBox.session
+            if oldSession.isRunning {
+                oldSession.stopRunning()
+            }
+            oldSession.beginConfiguration()
+            for output in oldSession.outputs {
+                oldSession.removeOutput(output)
+            }
+            for input in oldSession.inputs {
+                oldSession.removeInput(input)
+            }
+            oldSession.commitConfiguration()
+            sessionBox.replaceSession()
+            self?.configured = false
+        }
+        events.onError?(error.localizedDescription)
+        events.onCaptureStateChanged?(false)
+    }
+
     private func findDevice() -> AVCaptureDevice? {
+        // CoreMediaIO publishes screen devices on the main run loop; this is
+        // called from the coordinator's main-actor path.
+        _ = CoreMediaIOScreenCapture.enable()
         let discovery = AVCaptureDevice.DiscoverySession(
             deviceTypes: [.external],
             mediaType: .muxed,
             position: .unspecified
         )
-        let devices = discovery.devices
+        let devices = discovery.devices.filter(USBScreenDeviceFilter.isPhoneScreenDevice)
         if let identifier = identity.identifier, !identifier.isEmpty,
            let match = devices.first(where: { $0.uniqueID == identifier })
         {
@@ -227,14 +395,38 @@ public final class AVFoundationUSBCaptureController: NSObject, USBCaptureSession
 
     private func configure(device: AVCaptureDevice) throws {
         let input = try AVCaptureDeviceInput(device: device)
-        let videoOutput = AVCaptureVideoDataOutput()
+        let videoOutput = self.videoOutput
         videoOutput.alwaysDiscardsLateVideoFrames = true
         videoOutput.videoSettings = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
         ]
         videoOutput.setSampleBufferDelegate(self, queue: videoQueue)
 
-        let audioOutput = AVCaptureAudioDataOutput()
+        let audioOutput = self.audioOutput
+        audioOutput.setSampleBufferDelegate(self, queue: audioQueue)
+
+        let session = sessionBox.session
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        if session.canSetSessionPreset(.high) {
+            session.sessionPreset = .high
+        }
+        guard session.canAddInput(input) else { throw USBCaptureError.cannotAddInput }
+        session.addInput(input)
+        guard session.canAddOutput(videoOutput) else { throw USBCaptureError.cannotAddVideoOutput }
+        session.addOutput(videoOutput)
+        if let connection = videoOutput.connection(with: .video) {
+            let frameDuration = CMTime(value: 1, timescale: 60)
+            if connection.isVideoMinFrameDurationSupported {
+                connection.videoMinFrameDuration = frameDuration
+            }
+            if connection.isVideoMaxFrameDurationSupported {
+                connection.videoMaxFrameDuration = frameDuration
+            }
+        }
+
+        // Audio is best-effort (like MirDock): if the device/session cannot
+        // attach an audio data output, video mirroring still starts.
         audioOutput.audioSettings = [
             AVFormatIDKey: kAudioFormatLinearPCM,
             AVSampleRateKey: 44_100.0,
@@ -245,17 +437,9 @@ public final class AVFoundationUSBCaptureController: NSObject, USBCaptureSession
             AVLinearPCMIsNonInterleaved: false,
         ]
         audioOutput.setSampleBufferDelegate(self, queue: audioQueue)
-
-        let session = sessionBox.session
-        session.beginConfiguration()
-        defer { session.commitConfiguration() }
-        session.sessionPreset = .high
-        guard session.canAddInput(input) else { throw USBCaptureError.cannotAddInput }
-        session.addInput(input)
-        guard session.canAddOutput(videoOutput) else { throw USBCaptureError.cannotAddVideoOutput }
-        session.addOutput(videoOutput)
-        guard session.canAddOutput(audioOutput) else { throw USBCaptureError.cannotAddAudioOutput }
-        session.addOutput(audioOutput)
+        if session.canAddOutput(audioOutput) {
+            session.addOutput(audioOutput)
+        }
     }
 }
 
@@ -268,6 +452,9 @@ extension AVFoundationUSBCaptureController: AVCaptureVideoDataOutputSampleBuffer
         // Runs on videoQueue/audioQueue; `events` snapshot is thread-safe.
         if output is AVCaptureVideoDataOutput {
             guard let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+            lock.lock()
+            _hasReceivedVideoFrame = true
+            lock.unlock()
             let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
             events.onVideoFrame?(imageBuffer, pts)
         } else if output is AVCaptureAudioDataOutput {
@@ -313,5 +500,20 @@ public struct USBMirrorDevice: Identifiable, Equatable, Sendable {
 }
 
 private final class AVFoundationCaptureSessionBox: @unchecked Sendable {
-    let session = AVCaptureSession()
+    private let lock = NSLock()
+    private var current = AVCaptureSession()
+
+    var session: AVCaptureSession {
+        lock.lock()
+        defer { lock.unlock() }
+        return current
+    }
+
+    /// Replaces the session after a failed start so a retry configures a clean
+    /// graph instead of reusing a torn-down one.
+    func replaceSession() {
+        lock.lock()
+        current = AVCaptureSession()
+        lock.unlock()
+    }
 }

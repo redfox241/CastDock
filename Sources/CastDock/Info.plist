@@ -33,6 +33,8 @@
     </array>
     <key>NSCameraUsageDescription</key>
     <string>CastDock uses Apple's CoreMediaIO screen-capture pipeline to mirror USB-connected iPhones on this Mac.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>CastDock uses Apple's CoreMediaIO screen-capture pipeline to capture audio from USB-connected iPhones mirrored on this Mac.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>CastDock advertises as a Bluetooth HID mouse and keyboard so an iPhone with AssistiveTouch can be pointed at, clicked, scrolled and typed into from this Mac.</string>
     <key>NSPrincipalClass</key>

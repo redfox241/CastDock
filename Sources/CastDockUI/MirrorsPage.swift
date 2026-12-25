@@ -1,3 +1,4 @@
+import AppKit
 import CastDockCore
 import SwiftUI
 
@@ -12,9 +13,7 @@ struct MirrorsPage: View {
                 header
                 banners
                 slotsSection
-                if !coordinator.usbDevices.isEmpty {
-                    usbSection
-                }
+                usbSection
                 quickStartCard
             }
             .padding(.horizontal, 24)
@@ -183,18 +182,97 @@ struct MirrorsPage: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(Capsule().fill(Color.white.opacity(0.055)))
+                CastDockPill(text: "独立场景", icon: "cable.connector", tint: CastDockPalette.info)
                 Spacer()
+                Button {
+                    coordinator.rescanUSBMirroring()
+                } label: {
+                    Label("重新扫描", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(CastDockButtonStyle(kind: .secondary))
+                .help("重新扫描 USB 设备并重试未开始镜像的设备")
             }
 
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 282), spacing: 14)],
-                spacing: 14
-            ) {
-                ForEach(coordinator.usbDevices) { device in
-                    USBCard(device: device, coordinator: coordinator)
+            if !coordinator.usbCameraAuthorized {
+                usbPermissionState
+            } else if coordinator.usbDevices.isEmpty {
+                usbEmptyState
+            } else {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 282), spacing: 14)],
+                    spacing: 14
+                ) {
+                    ForEach(coordinator.usbDevices) { device in
+                        USBCard(device: device, coordinator: coordinator)
+                    }
                 }
             }
+
+            Text("USB 投屏与 AirPlay 互相独立：用数据线连接 iPhone 后会自动打开独立镜像窗口，不需要启动 AirPlay 接收端；AirPlay 启停也不会影响 USB 镜像。")
+                .font(.system(size: 10.5))
+                .foregroundStyle(CastDockPalette.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var usbPermissionState: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: "camera.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(CastDockPalette.warning)
+                .frame(width: 32, height: 32)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(CastDockPalette.warning.opacity(0.12))
+                )
+            VStack(alignment: .leading, spacing: 4) {
+                Text("需要相机权限才能识别 USB iPhone")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(CastDockPalette.textPrimary)
+                Text("CoreMediaIO 的 USB 屏幕采集通过 macOS“相机”权限授权。请到 系统设置 → 隐私与安全性 → 相机 中打开 CastDock；授权后会自动识别设备并开始 USB 镜像，无需重启应用。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(CastDockPalette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
+                    NSWorkspace.shared.open(url)
+                }
+            } label: {
+                Label("打开系统设置", systemImage: "gearshape")
+            }
+            .buttonStyle(CastDockButtonStyle(kind: .secondary))
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(CastDockCardBackground(radius: 14))
+    }
+
+    private var usbEmptyState: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "cable.connector")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(CastDockPalette.info)
+                .frame(width: 32, height: 32)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(CastDockPalette.info.opacity(0.12))
+                )
+            VStack(alignment: .leading, spacing: 4) {
+                Text("未检测到 USB iPhone")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(CastDockPalette.textPrimary)
+                Text("用数据线连接 iPhone 并解锁；如果手机上出现“要信任此电脑吗？”，请点“信任”。连接成功后会自动开始 USB 镜像，解锁或信任后通常几秒内出现。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(CastDockPalette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(CastDockCardBackground(radius: 14))
     }
 
     // MARK: - Quick start
@@ -225,7 +303,7 @@ struct MirrorsPage: View {
                     icon: "cable.connector",
                     tint: CastDockPalette.info,
                     title: "USB 镜像",
-                    text: "数据线连接 Mac，解锁并选择“信任”"
+                    text: "数据线连接并解锁，首次连接按提示点“信任”；自动打开独立窗口"
                 )
                 .frame(maxWidth: .infinity, alignment: .topLeading)
 
@@ -506,7 +584,8 @@ private struct USBCard: View {
                     Text(statusText)
                         .font(.system(size: 11))
                         .foregroundStyle(device.error == nil ? CastDockPalette.textSecondary : CastDockPalette.danger.opacity(0.9))
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
                 CastDockSlotButton(isStop: true, isEnabled: true, help: "停止 \(device.identity.name)") {

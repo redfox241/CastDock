@@ -243,6 +243,8 @@ final class MirrorOverlayView: NSView {
     let waitingView = MirrorWaitingView(frame: .zero)
     let badgeView = MirrorSourceBadgeView(frame: .zero)
     private(set) var isWaiting = true
+    private var defaultWaitingTitle = ""
+    private var defaultWaitingHint = ""
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -271,8 +273,20 @@ final class MirrorOverlayView: NSView {
     }
 
     func configure(connection: MirrorConnectionKind) {
+        defaultWaitingTitle = connection.waitingTitle
+        defaultWaitingHint = connection.waitingHint
         waitingView.configure(title: connection.waitingTitle, hint: connection.waitingHint)
         badgeView.configure(symbol: connection.badgeSymbol, text: connection.badgeText)
+        needsLayout = true
+    }
+
+    /// Replaces the waiting hint (for example with a USB capture failure
+    /// message); passing nil restores the connection's default hint.
+    func setWaitingHint(_ hint: String?) {
+        waitingView.configure(
+            title: defaultWaitingTitle,
+            hint: hint?.isEmpty == false ? hint! : defaultWaitingHint
+        )
         needsLayout = true
     }
 

@@ -77,6 +77,7 @@
   - 首帧视频到达时按 `CVPixelBuffer` 像素宽高判定竖屏（高 > 宽）或横屏（宽 ≥ 高），自动调整窗口 frame：横屏优先 960pt 宽视频区，竖屏优先 720pt 高视频区，按屏幕 `visibleFrame` 扣除 40pt 边距与 52pt 头部高度缩放，并以 `constrainedOrigin` 将窗口保持当前顶部/水平中心位置并约束在屏幕可见区内
   - 视频仅在同一方向内改变分辨率或用户手动缩放后，不再改动窗口 frame；竖屏 ↔ 横屏翻转时重新适配
   - 最大化期间方向变化不移动窗口，记录 `pendingFitAfterRestore`，还原最大化时按新方向重新适配
+  - 投屏窗口置于 `.floating` 层级并加入 `.canJoinAllSpaces` / `.fullScreenAuxiliary`，始终悬浮在其他普通窗口、全屏 App 与所有桌面之上（新增测试校验）
   - 窗口最小尺寸 320×240（40pt 头部 + 200pt 视频区）；`MirrorHeaderView` 在宽度 < 560pt 时进入紧凑布局：隐藏音量胶囊（滑条/数值/±/静音），保留标题胶囊与 5 个远程按钮 + 最大化按钮且互不重叠，宽窗口恢复显示
 - [x] 同机提醒在 M4 进一步收紧为“仅已建立 USB 采集会话（capturing）的 USB 设备”参与匹配
 
@@ -158,3 +159,37 @@
 - [x] `build-app.sh` / `build-dmg.sh` / `scripts/notarize.sh` 支持可选 `SIGN_IDENTITY` + `NOTARY_PROFILE`（Developer ID hardened runtime 签名、notarytool 提交/装订；当前默认 ad-hoc，`NOTARY_DRY_RUN=1` 已验证脚本路径）
 - [ ] Apple Developer ID 实际签名与公证（当前环境无证书/凭据，仅有 ad-hoc 签名）
 - [ ] 实体 iPhone/iPad 实机 AirPlay/USB/BLE HID 全链路验证（当前环境无设备）
+
+## M6 — 红果短剧广告自动上滑（软件侧已完成，默认关闭，实机待验证）
+
+- [x] 设置页新增“短剧广告自动上滑”开关（红果短剧 · AirPlay），持久化 `com.castdock.adAutoAdvance.enabled`，默认关闭；附“测试上滑”按钮
+- [x] AirPlay 解码帧旁路抽帧（0.5s 节流，不阻塞 Metal 渲染），仅在开关开启、单路 AirPlay streaming、蓝牙 HID 已连接时运行
+- [x] `VisionAdTextRecognizer`：本机 `VNRecognizeTextRequest`（`zh-Hans` + `en-US`，不纠正语言，最小文本高度 0.008）
+- [x] `AdAutoAdvanceDetector` 状态机：
+  - 广告标识（广告/赞助/推广/品牌广告）、CTA 关键词、跳过关键词、倒计时 token（`5s`/`5秒`/`跳过 5s`/`广告 5s`/裸数字需广告上下文）
+  - 至少 2 次广告证据确认 + 倒计时确认（显式单位或 ≥2 次样本）；倒计时消失超过 1.2s 且广告页仍在 → 进入结束判定 0.45s → 触发一次上滑
+  - App 自行切走（广告标识消失）、用户手动操作、超时、蓝牙未连接均不滑；触发后 3s 冷却，同一广告不重复滑
+- [x] `HIDAutoSwipeGesture` 分步上滑计划（定位 → 80ms → 按下 → 220ms/8 步上移 → 20ms → 抬起），Coordinator 按步间延迟逐条发送；中断/失败补发抬起防按键卡住
+- [x] 安全护栏：多路 AirPlay 时暂停并提示；手动输入取消进行中的自动上滑并释放指针；关闭开关立即取消并失效在途 OCR 结果
+- [x] 自动化测试：解析、状态机、上滑计划、开关持久化、Coordinator 集成（17 个新测试）
+- [ ] 实体 iPhone 红果短剧真实广告样本验证、关键词/阈值调参
+- [ ] 实机确认辅助触控拖动在红果短剧中可稳定翻到下一个视频、AirPlay 帧下 OCR 读秒命中率
+
+## M7 — USB 投屏独立场景修复（软件侧已完成，实机待验证）
+
+- [x] 根因修复：新增 `CoreMediaIOScreenCapture.enable()` 设置 `kCMIOHardwarePropertyAllowScreenCaptureDevices`，此前未 opt-in 导致 AVFoundation 永远发现不到 USB iPhone
+- [x] `AVFoundationUSBDiscovery.prepare()` 在主线程执行 CoreMediaIO opt-in → 请求相机权限 → 主线程暖机，返回授权结果；`USBDeviceMonitor` 仅在相机已授权时枚举设备并发布 `cameraAuthorized`，每次枚举前在主线程重新设置 CoreMediaIO 属性（与 MirDock 的 `ScreenCaptureGate` 一致）
+- [x] `USBDeviceMonitor` 准备后 6 秒内每 250ms 扫描 + 常驻 2 秒轮询 + 连接/断开通知，覆盖解锁/首次信任/设置中授权后的延迟出现
+- [x] `AVFoundationUSBCaptureController`：过滤 Apple/空厂家的 external muxed 设备；启动前请求相机权限（首次授权自动开始）；音频输出改为可选（无法添加时仅视频）；视频连接请求 60fps；session 配置/启动移至串行队列；start token 防止停止后被旧回调重新启动；`sessionPreset` 增加 `canSetSessionPreset` 保护
+- [x] `AirPlaySessionCoordinator`：USB 会话失败/未就绪时每 2 秒自动重试；用户停止/关窗取消重试；`rescanUSBMirroring()` 立即重试；USB 帧/音频状态刷新限频到约 4Hz 避免每帧触发 SwiftUI 重绘
+- [x] UI：相机未授权时显示权限卡片 + “打开系统设置”；无设备时提示解锁/首次信任；USB 区域常驻标注“独立场景，与 AirPlay 互不影响”
+- [x] 运行时失败处理：监听 `AVCaptureSession.runtimeErrorNotification` + 5 秒首帧 watchdog；失败时停止并替换新 `AVCaptureSession`，上报可操作错误；Coordinator 保留窗口原地每 2 秒重试同一采集器（不再永久卡在等待画面）
+- [x] 自动化测试：授权前不枚举、授权后刷新即发现、准备后设备扫描、失败会话自动重试恢复（复用同一窗口/采集器）、用户停止后不自动重启、USB 独立于 AirPlay、权限/设备/无画面错误文案
+- [ ] 实体 iPhone 实机验证：首次相机授权弹窗、解锁 + 信任后 USB 采集画面/音频、锁定后解锁自动恢复、关闭重开后的稳定性（当前环境未检测到已连接 iPhone 或设备处于锁定状态时 `iOSScreenCaptureAssistant` 报 `valeria connection not seen`）
+
+## M8 — CPU 性能排查与优化（软件侧已完成）
+
+- [x] 进程采样定位：开启广告自动上滑时 Vision OCR（`VNRecognizeTextRequestRevision3` / `CoreMLBatchProcessingQueue` / Espresso / vImage）是主要热点；关闭后 OCR 线程消失，主进程仍约 45% CPU，采样显示主线程持续在 `NSDisplayCycleFlush → updateConstraints → SwiftUI 布局`，根因是 `decodedFrames` 每帧触发 `@Published` 导致 60fps 整棵 SwiftUI 重算
+- [x] Coordinator 将 `decodedFrames` 的发布节流为最多 2Hz（0.5s 窗口 + 尾部合并更新，统计值仍会收敛；会话停止/移除/关闭时取消挂起任务并清零）
+- [x] 文档记录：`uxplay` helper 的 GStreamer 本地 `fakesink` 视频管线仍占约 6%～15% CPU，后续可评估 `-vs 0` 或在解复用后跳过本地解码（需实机验证音画与帧率协商）
+- [ ] 实机复测：在真实 AirPlay 投屏下对比优化前后 `top`/`sample`（待用户重新连接 AirPlay 后确认；广告自动上滑若开启需再做 ROI/降频/快速 OCR 优化）

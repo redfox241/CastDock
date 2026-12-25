@@ -48,6 +48,10 @@ public final class MirrorVideoWindowController: NSObject, NSWindowDelegate {
         window.isOpaque = true
         window.minSize = NSSize(width: 320, height: MirrorHeaderView.preferredHeight + 200)
         window.backgroundColor = .black
+        // Keep every mirror window above normal windows, including while
+        // another app is in full screen or the user switches Spaces.
+        window.level = .floating
+        window.collectionBehavior.formUnion([.canJoinAllSpaces, .fullScreenAuxiliary])
 
         let rootView = NSView(frame: NSRect(origin: .zero, size: contentSize))
         rootView.wantsLayer = true
@@ -227,6 +231,12 @@ public final class MirrorVideoWindowController: NSObject, NSWindowDelegate {
 
     public func updateWarning(_ warning: String?) {
         headerView.setWarning(warning)
+    }
+
+    /// Shows a connection/capture error in the waiting overlay; nil restores
+    /// the default trust/platform hint.
+    public func updateWaitingHint(_ hint: String?) {
+        overlayView.setWaitingHint(hint)
     }
 
     public func close() {
