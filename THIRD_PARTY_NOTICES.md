@@ -29,6 +29,38 @@ UxPlay uses GStreamer and its plugins at runtime. CastDock bundles a minimal sel
 
 GStreamer core and most bundled plugins are LGPL; FFmpeg libraries are LGPL 2.1+; additional dependency licenses are included in `Licenses/GStreamer/`.
 
+## MIT-licensed components
+
+The bundled GStreamer runtime includes **libffi** (`libffi.7.dylib`, libffi-meson 3.2.9999.5), a GLib/GObject dependency, under the MIT license:
+
+- Copyright: (c) 1996-2014 Anthony Green, Red Hat, Inc and others. See source files for details.
+- Bundled location: `Contents/Resources/gstreamer/lib/libffi.7.dylib`
+- License text as shipped: `Contents/Resources/Licenses/GStreamer/libffi/LICENSE`
+- Source: listed in `docs/GStreamer-SOURCES.md` and included in the companion third-party source archive.
+
+```text
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+``Software''), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED ``AS IS'', WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+MIT is compatible with GPLv3; the MIT-licensed component remains under MIT, while CastDock as a whole continues to be distributed under GPLv3.
+
 ## Apple frameworks
 
 CastDock links only against Apple system frameworks (SwiftUI, AppKit, AVFoundation, CoreMediaIO, Metal/MetalKit, VideoToolbox, CoreBluetooth, Network, CryptoKit). No Apple private frameworks or Apple binary code are bundled. Apple, AirPlay, iPhone and related names are trademarks of Apple Inc.; this project is not affiliated with Apple.
